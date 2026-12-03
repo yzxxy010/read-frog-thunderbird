@@ -85,7 +85,7 @@ shadow root 里的样式是陪读蛙原版的产物：
 
 ## 五、安装
 
-1. 从 [Releases](../../releases) 下载 **`read-frog-tb-<版本>.xpi`**（或直接用仓库里 `dist/` 下那个）
+1. 从 [Releases](../../releases) 下载 **`read-frog-tb-1.64.1.xpi`**（已完整验证）<br>想跟上游新版可以下 [v1.64.2 预发布](../../releases/tag/v1.64.2)
 2. Thunderbird → 右上角菜单 → **设置** → **附加组件和主题** → 齿轮 → **从文件安装附加组件…** → 选这个 xpi
 3. 打开任意一封邮件，正文右下角出现陪读蛙的悬浮工具栏；选中文字会弹原版划词卡片
 4. 点悬浮球里的 ⚙ 进入**陪读蛙原版设置页**，填 API Key
@@ -122,7 +122,7 @@ pwsh tools/build.ps1 -Version 1.64.2
 pwsh tools/build.ps1 -LocalXpi D:\downloads\read_frog_open_ai_translator-1.64.2.xpi
 ```
 
-产物在 `dist/read-frog-tb-<版本>.xpi`。构建流程：
+产物在 `dist/read-frog-tb-<版本>.xpi`（`dist/` 已加入 .gitignore，不进版本库；分发走 Releases）。构建流程：
 
 1. 从 AMO 下载官方 xpi（或读本地文件）
 2. 解包，删掉 `META-INF/`（改过内容后签名必然失效）
@@ -150,8 +150,6 @@ pwsh tools/build.ps1 -LocalXpi D:\downloads\read_frog_open_ai_translator-1.64.2.
 ├── tb-shim.js              后台垫片：补齐 Thunderbird 缺失的 API
 ├── tb-inject.js            邮件面板注入器：监听邮件显示事件
 ├── tb-bridge.js            正文启动器：拉起陪读蛙原版 content-runtime
-├── dist/
-│   └── read-frog-tb-*.xpi  ← 直接安装这个
 ├── tools/
 │   ├── build.ps1           一键构建：下载上游 → 打补丁 → 打包
 │   └── patch-manifest.mjs  按上游 manifest 生成适配版清单
