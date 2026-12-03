@@ -107,35 +107,58 @@ shadow root 里的样式是陪读蛙原版的产物：
 
 ---
 
-## 七、自己构建 / 跟进上游新版
+## 七、自动跟进上游新版
 
-需要 PowerShell 7 + Node.js（只用于语法检查和清单改写）。
+上游每次在 GitHub 发 Release，本仓库会**自动**打补丁、打包、发对应的 Release，不需要人工介入。
 
-```powershell
-# 自动拉取 AMO 上最新版本的 xpi 并打补丁
-pwsh tools/build.ps1
+版本号跟着上游走：本仓库的 `v1.64.2` 就是对上游 `v1.64.2` 的适配产物。
 
-# 指定版本
-pwsh tools/build.ps1 -Version 1.64.2
+### 触发方式
 
-# 用本地已有的上游 xpi（离线）
-pwsh tools/build.ps1 -LocalXpi D:\downloads\read_frog_open_ai_translator-1.64.2.xpi
+| 方式 | 说明 |
+|---|---|
+| **定时巡检** | 每 6 小时查一次上游 Release（`cron: "17 */6 * * *"`），有新版才构建 |
+| **手动** | Actions → `Build for Thunderbird` → Run workflow，可指定上游 tag，也可强制重建 |
+| **实时（可选）** | 配置 `repository_dispatch`，上游一发版立刻构建，见 [docs/auto-build.md](docs/auto-build.md) |
+
+### 工作流做了什么
+
+`.github/workflows/build.yml` 分两个 job：
+
+1. **resolve** — 取上游最新 tag，拼出 `read-frogextension-<版本>-firefox.zip` 的地址；
+   本仓库已有同版本 Release 就把 `should_build` 置 false，直接收工。
+2. **build** — 下载上游资产 → `node tools/build.mjs` 打补丁 → 用 Python 的 `zipfile`
+   逐条校验产物（完整性、垫片挂载、权限、是否残留 `action`）→ `gh release create`。
+
+---
+
+## 八、自己构建
+
+只需要 Node.js 20+，**不需要 PowerShell**（zip 读写是纯 Node 实现的，Windows / macOS / Linux 行为一致）。
+
+```bash
+# 直接按上游 tag 构建
+node tools/build.mjs --from-github v1.64.2 --out dist/read-frog-tb-1.64.2.xpi
+
+# 用本地的上游 zip/xpi
+node tools/build.mjs --src ./read_frog_open_ai_translator-1.64.2.xpi --out dist/read-frog-tb-1.64.2.xpi
 ```
 
-产物在 `dist/read-frog-tb-<版本>.xpi`（`dist/` 已加入 .gitignore，不进版本库；分发走 Releases）。构建流程：
+产物在 `dist/read-frog-tb-<版本>.xpi`（`dist/` 已加入 .gitignore，不进版本库；分发走 Releases）。
 
-1. 从 AMO 下载官方 xpi（或读本地文件）
-2. 解包，删掉 `META-INF/`（改过内容后签名必然失效）
-3. 拷入 `tb-shim.js` / `tb-inject.js` / `tb-bridge.js`
-4. 用 `tools/patch-manifest.mjs` 按上游 manifest 生成适配版 manifest（版本号跟着上游走）
-5. `node --check` 校验三个脚本，校验 manifest 关键项
-6. 重新打包成 xpi
+构建流程：
+
+1. 解包上游（删掉 `META-INF/`，改过内容后签名必然失效）
+2. 拷入 `tb-shim.js` / `tb-inject.js` / `tb-bridge.js`
+3. 按上游 manifest 生成适配版 manifest（版本号跟随上游）
+4. `node --check` 校验三个脚本，校验 manifest 关键项
+5. 重新打包成 xpi
 
 因为补丁是**按 API 差异**加的、不写死版本号，跟进上游新版通常不需要改代码。
 
 ---
 
-## 八、许可证
+## 九、许可证
 
 - 上游陪读蛙：**GPL-3.0**。本适配版是它的衍生作品，同样遵循 GPL-3.0，源码随附（见 [LICENSE](LICENSE)）。
 - 分发的 xpi 不含上游签名，`LICENSE` 沿用上游，请遵守 GPL 要求（保留版权声明、开源衍生代码）。
@@ -143,15 +166,21 @@ pwsh tools/build.ps1 -LocalXpi D:\downloads\read_frog_open_ai_translator-1.64.2.
 
 ---
 
-## 九、目录
+## 十、目录
 
 ```
 .
+├── .github/workflows/
+│   └── build.yml           上游发版就自动打补丁、打包、发 Release
 ├── tb-shim.js              后台垫片：补齐 Thunderbird 缺失的 API
 ├── tb-inject.js            邮件面板注入器：监听邮件显示事件
 ├── tb-bridge.js            正文启动器：拉起陪读蛙原版 content-runtime
+├── docs/
+│   └── auto-build.md       让上游一发版就触发构建（可选，webhook）
 ├── tools/
-│   ├── build.ps1           一键构建：下载上游 → 打补丁 → 打包
+│   ├── build.mjs           构建核心：解包 → 打补丁 → 校验 → 打包（本地与 CI 共用）
+│   ├── build.ps1           PowerShell 包装（Windows 习惯用法）
+│   ├── download-xpi.mjs    从 AMO 下载官方 xpi
 │   └── patch-manifest.mjs  按上游 manifest 生成适配版清单
 └── README.md
 ```
