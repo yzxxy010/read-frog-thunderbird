@@ -1,0 +1,190 @@
+name: Build for Thunderbird
+
+# 触发方式：
+#   1. 定时巡检：每 6 小时查一次上游有没有新的 GitHub Release
+#   2. 外部触发：repository_dispatch 的 upstream-release 事件（配合上游 webhook）
+#   3. 手动：Actions 页面点 Run workflow，可以指定上游 tag
+#
+# 有新版时自动打包 -> 发 Release。版本号已存在就跳过，除非勾了 force。
+
+"on":
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "上游 tag（如 v1.64.2），留空则自动取最新"
+        required: false
+        type: string
+      force:
+        description: "版本已存在也重新构建并覆盖 Release"
+        required: false
+        type: boolean
+        default: false
+  repository_dispatch:
+    types: [upstream-release]
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: mengxi-ream/read-frog
+
+jobs:
+  resolve:
+    name: 解析上游版本
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      version: ${{ steps.pick.outputs.version }}
+      url: ${{ steps.pick.outputs.url }}
+      should_build: ${{ steps.pick.outputs.should_build }}
+    steps:
+      - name: 取上游最新 Release
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+          DISPATCH_TAG: ${{ github.event.client_payload.tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          tag="${INPUT_TAG:-${DISPATCH_TAG:-}}"
+          if [ -z "$tag" ]; then
+            tag=$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq '.tag_name')
+            echo "上游最新 tag: $tag"
+          else
+            echo "使用指定 tag: $tag"
+          fi
+
+          version="${tag#v}"
+          url="https://github.com/${UPSTREAM_REPO}/releases/download/${tag}/read-frogextension-${version}-firefox.zip"
+
+          # 上游资产可能改名，直接拼的 URL 不通就让 API 找一遍
+          if ! curl -fsSIL "$url" >/dev/null; then
+            echo "URL 不通，改用 API 查询资产"
+            url=$(gh api "repos/${UPSTREAM_REPO}/releases/tags/${tag}" \
+              --jq '[.assets[] | select(.name | test("firefox.*\\.zip$"))] | .[0].browser_download_url')
+            if [ -z "$url" ] || [ "$url" = "null" ]; then
+              echo "::error::上游 $tag 没有 firefox 资产"
+              exit 1
+            fi
+          fi
+          echo "上游资产: $url"
+
+          should_build=true
+          if [ "${FORCE:-false}" != "true" ]; then
+            if gh release view "v${version}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              echo "已存在 v${version}，跳过"
+              should_build=false
+            fi
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "url=$url"
+            echo "should_build=$should_build"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 构建与发布
+    needs: resolve
+    if: needs.resolve.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 下载上游资产
+        run: |
+          set -euo pipefail
+          curl -fsSL "${{ needs.resolve.outputs.url }}" -o upstream.zip
+          ls -l upstream.zip
+
+      - name: 打补丁并打包
+        run: |
+          set -euo pipefail
+          node tools/build.mjs \
+            --src upstream.zip \
+            --out "dist/read-frog-tb-${{ needs.resolve.outputs.version }}.xpi" \
+            --info dist/build-info.json
+
+      - name: 核对产物
+        run: |
+          set -euo pipefail
+          set -- dist/read-frog-tb-*.xpi
+          [ -f "$1" ] || { echo "::error::没有生成 xpi"; exit 1; }
+          python3 - "$1" <<'PY'
+          import json, sys, zipfile
+          path = sys.argv[1]
+          with zipfile.ZipFile(path) as z:
+              bad = z.testzip()
+              assert bad is None, f"损坏条目: {bad}"
+              mf = json.loads(z.read("manifest.json"))
+              assert mf["background"]["scripts"][:2] == ["tb-shim.js", "tb-inject.js"], "垫片未挂载"
+              assert "menus" in mf["permissions"], "缺少 menus 权限"
+              assert "message_display_action" in mf, "缺少 message_display_action"
+              assert "action" not in mf and "sidebar_action" not in mf, "残留浏览器专用键"
+              for need in ("tb-shim.js", "tb-inject.js", "tb-bridge.js", "content-runtime.js"):
+                  assert need in z.namelist(), f"缺文件 {need}"
+              print("产物校验通过:", path, "v" + mf["version"], len(z.namelist()), "个条目")
+          PY
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: xpi-${{ needs.resolve.outputs.version }}
+          path: dist/read-frog-tb-*.xpi
+          if-no-files-found: error
+
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          xpi="dist/read-frog-tb-${VERSION}.xpi"
+
+          notes="dist/release-notes.md"
+          {
+            echo "适配上游 Read Frog **${VERSION}**（[上游 Release](https://github.com/${UPSTREAM_REPO}/releases/tag/${UPSTREAM_TAG})）。"
+            echo
+            echo "由 \`Build for Thunderbird\` action 自动构建，补丁源码见本仓库根目录的 \`tb-*.js\`。"
+            echo
+            echo "## 安装"
+            echo
+            echo "1. 下载 \`read-frog-tb-${VERSION}.xpi\`"
+            echo "2. Thunderbird → 设置 → 附加组件和主题 → 齿轮 → **从文件安装附加组件…**"
+            echo "3. 打开任意一封邮件，正文右下角出现陪读蛙的悬浮工具栏"
+            echo
+            echo "> release 版 Thunderbird 默认要求签名，先在 \`about:config\` 把 \`xpinstall.signatures.required\` 设为 \`false\`，或改用 ESR / Developer Edition。"
+            echo
+            echo "## 说明"
+            echo
+            echo "界面是陪读蛙原版的（设置页 / 悬浮球 / 划词条），这里只补了 Thunderbird 与 Firefox 的 API 差异。"
+            echo "侧边栏、Edge TTS、视频字幕在 Thunderbird 里不可用，原因见 README。"
+          } > "$notes"
+
+          if gh release view "v${VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "已存在 v${VERSION}，覆盖资产"
+            gh release upload "v${VERSION}" "$xpi" --clobber --repo "${GITHUB_REPOSITORY}"
+            gh release edit "v${VERSION}" --repo "${GITHUB_REPOSITORY}" --notes-file "$notes"
+          else
+            gh release create "v${VERSION}" "$xpi" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${{ github.sha }}" \
+              --title "v${VERSION}" \
+              --notes-file "$notes" \
+              --latest
+          fi
+          echo "已发布 v${VERSION}"
