@@ -63,7 +63,7 @@ manifest.json  构建时改写 —— 权限、message_display_action、挂上�
 
 ## 四、实测结果（Thunderbird 161.0 / Windows）
 
-**已完整验证的上游版本是 1.64.1**（仓库里 `dist/read-frog-tb-1.64.1.xpi`）。装在 Thunderbird 161.0 上打开一封英文邮件，邮件正文的 DOM 里出现：
+**已完整验证的上游版本是 1.64.1**（见 [v1.64.1 Release](../../releases/tag/v1.64.1)）。装在 Thunderbird 161.0 上打开一封英文邮件，邮件正文的 DOM 里出现：
 
 ```
 read-frog            (shadow DOM, 4 个 button)   ← 悬浮工具栏
@@ -79,7 +79,7 @@ shadow root 里的样式是陪读蛙原版的产物：
 
 组件标签同样是原版的 `<read-frog>` / `<read-frog-selection>`，内部是 React + Base UI。也就是说 **UI 一行没改，跑的就是陪读蛙自己的界面**。
 
-> **关于 1.64.2**：仓库里也附带了一个 `dist/read-frog-tb-1.64.2.xpi`，是同一个补丁套在 AMO 当前版本上的产物。它通过了构建、语法、清单校验，扩展本身能正常注册并激活；但**没有做完整的界面回归**（那台机器上 Marionette 驱动的 GUI 会话不稳定，会话握手反复超时）。想稳一点就用 1.64.1，想跟上游就用 1.64.2，出问题请提 issue。
+> **关于 1.64.2**：[v1.64.2](../../releases/tag/v1.64.2) 是同一个补丁套在 AMO 当前版本上的产物，以 prerelease 形式发布。它通过了构建、语法、清单校验，扩展本身能正常注册并激活；但**没有做完整的界面回归**（那台机器上 Marionette 驱动的 GUI 会话不稳定，会话握手反复超时）。想稳一点就用 1.64.1，想跟上游就用 1.64.2，出问题请提 issue。
 
 ---
 
